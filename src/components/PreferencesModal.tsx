@@ -238,7 +238,7 @@ export const PreferencesModal: React.FC<PreferencesModalProps> = ({
         </div>
 
         <div className="lex-modal-section">
-          <div className="lex-modal-label">Keyboard Matrix</div>
+          <div className="lex-modal-label">Keyboard &amp; Markdown Matrix</div>
           <div style={{ fontSize: 11.5, color: 'var(--text-secondary)', lineHeight: 1.7 }}>
             <div><code>↑ / ↓</code> — Cycle inline / hovered / focused variations</div>
             <div><code>Ctrl+Shift+A</code> — Open manual Alternatives sidebar</div>
@@ -247,6 +247,9 @@ export const PreferencesModal: React.FC<PreferencesModalProps> = ({
             <div><code>Ctrl+Shift+O</code> — Stash selection into Overflow drawer</div>
             <div><code>Cmd/Ctrl+Z</code> — Global undo &amp; single-step AI batch undo</div>
             <div><code>Ctrl+Shift+R</code> — Toggle Revision Mode chrome</div>
+            <div><code>Cmd/Ctrl+B / I / E</code> — Bold, italic, inline code on selection</div>
+            <div><code># / ## / ### / - / &gt;</code> — Block heading, bullet, quote prefixes</div>
+            <div><code>**bold** / *italic* / `code`</code> — Inline Markdown auto-formatting</div>
             <div><code>Esc</code> — Dismiss menu / modal / sidebar input</div>
           </div>
         </div>

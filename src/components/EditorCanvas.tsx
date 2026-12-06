@@ -60,6 +60,11 @@ interface SegmentViewProps {
   onContextMenuGhost: (e: React.MouseEvent, blockId: string, ghostId: string) => void;
 }
 
+function marksClassName(marks?: string[]): string {
+  if (!marks || marks.length === 0) return '';
+  return marks.map((m) => `lex-mark-${m}`).join(' ');
+}
+
 const SegmentView: React.FC<SegmentViewProps> = ({
   seg,
   blockId,
@@ -72,20 +77,29 @@ const SegmentView: React.FC<SegmentViewProps> = ({
   onContextMenuGhost,
 }) => {
   if (seg.type === 'text') {
-    return <span data-seg-type="text">{seg.text}</span>;
+    const marksAttr = seg.marks && seg.marks.length > 0 ? seg.marks.join(',') : undefined;
+    const cls = marksClassName(seg.marks);
+    return (
+      <span data-seg-type="text" data-marks={marksAttr} className={cls || undefined}>
+        {seg.text}
+      </span>
+    );
   }
 
   if (seg.type === 'alternative_span') {
     const activeText = seg.variants[seg.activeVariantIndex]?.text ?? seg.variants[0]?.text ?? '';
     const hasAlternates = seg.variants.length > 1;
     const isTargeted = activeSpanId === seg.id;
+    const marksAttr = seg.marks && seg.marks.length > 0 ? seg.marks.join(',') : undefined;
+    const marksCls = marksClassName(seg.marks);
 
     return (
       <span
         data-seg-type="alternative_span"
         data-span-id={seg.id}
+        data-marks={marksAttr}
         data-active-target={isTargeted ? 'true' : 'false'}
-        className={`lex-alt-span${showDecorations && hasAlternates && !insideGhosted ? ' lex-wavy-active' : ''}`}
+        className={`lex-alt-span${showDecorations && hasAlternates && !insideGhosted ? ' lex-wavy-active' : ''}${marksCls ? ` ${marksCls}` : ''}`}
         aria-label={
           hasAlternates
             ? `Editable variation, option ${seg.activeVariantIndex + 1} of ${seg.variants.length}`
@@ -188,6 +202,7 @@ const BlockRow: React.FC<BlockRowProps> = React.memo(
       const heading = block as HeadingBlock;
       const activeText = heading.variants[heading.activeVariantIndex]?.text ?? '';
       const hasAlternates = heading.variants.length > 1;
+      const HeadingTag = heading.level === 2 ? 'h2' : heading.level === 3 ? 'h3' : 'h1';
 
       return (
         <div
@@ -196,10 +211,11 @@ const BlockRow: React.FC<BlockRowProps> = React.memo(
           onMouseEnter={() => onHoverBlock(heading.id)}
           onMouseLeave={() => onHoverBlock(undefined)}
         >
-          <h1
+          <HeadingTag
             data-block-id={heading.id}
             data-block-type="heading"
-            className="lex-heading"
+            data-heading-level={heading.level ?? 1}
+            className={`lex-heading lex-heading-${heading.level ?? 1}`}
             contentEditable={isEditable}
             suppressContentEditableWarning
             spellCheck={false}
@@ -227,13 +243,14 @@ const BlockRow: React.FC<BlockRowProps> = React.memo(
             {showDecorations && hasAlternates && (
               <TrailingDots count={heading.variants.length} activeIndex={heading.activeVariantIndex} />
             )}
-          </h1>
+          </HeadingTag>
         </div>
       );
     }
 
     const para = block as ParagraphBlock;
     const hasParaVariants = (para.variants?.length ?? 0) > 1;
+    const blockStyle = para.blockStyle ?? 'paragraph';
 
     return (
       <div
@@ -252,7 +269,8 @@ const BlockRow: React.FC<BlockRowProps> = React.memo(
         <p
           data-block-id={para.id}
           data-block-type="paragraph"
-          className="lex-paragraph"
+          data-block-style={blockStyle}
+          className={`lex-paragraph${blockStyle !== 'paragraph' ? ` lex-block-${blockStyle}` : ''}`}
           contentEditable={isEditable}
           suppressContentEditableWarning
           spellCheck={false}

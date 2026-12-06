@@ -3,6 +3,7 @@ import { createSampleDocument } from '../data/defaultDocument';
 import {
   addVariantToTarget,
   appendAiBatchToSpan,
+  applyInlineMarkdownSyntax,
   applyUndoEntry,
   countDocumentStats,
   cycleAlternativeSpan,
@@ -15,6 +16,7 @@ import {
   removeVariantFromTarget,
   reviveGhostedSpan,
   stashRangeToOverflow,
+  toggleMarkOnRange,
   updateSpanActiveTextInPlace,
   wrapRangeAsAlternativeSpan,
 } from './documentAst';
@@ -190,5 +192,24 @@ describe('AST Invariants & Non-Destructive Operations', () => {
     const blk2 = added.doc.blocks.find((b) => b.id === 'blk_02') as ParagraphBlock;
     const span = blk2.segments[1] as AlternativeSpanSegment;
     expect(span.variants[span.activeVariantIndex].text).toBe('friction');
+  });
+
+  it('Supports inline Markdown marks, auto-conversion, and Markdown export', () => {
+    let doc = createSampleDocument();
+    // Toggle bold across "Much of the tension"
+    doc = toggleMarkOnRange(doc, 'blk_02', 0, 19, 'bold');
+    const mdBold = exportCleanMarkdown(doc);
+    expect(mdBold).toContain('**Much of the ****tension**');
+
+    // Toggle bold off again
+    doc = toggleMarkOnRange(doc, 'blk_02', 0, 19, 'bold');
+    expect(exportCleanMarkdown(doc)).not.toContain('**Much of the');
+
+    // Inline auto-conversion for **bold**, *italic*, and `code`
+    const conv = applyInlineMarkdownSyntax([{ type: 'text', text: 'Use **bold** and `code` here' }]);
+    expect(conv.converted).toBe(true);
+    expect(conv.segments.some((s) => s.type === 'text' && s.marks?.includes('bold') && s.text === 'bold')).toBe(
+      true
+    );
   });
 });

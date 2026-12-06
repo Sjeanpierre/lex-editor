@@ -1,4 +1,5 @@
 export type VariantSource = 'human' | 'ai';
+export type InlineMark = 'bold' | 'italic' | 'code';
 
 export interface Variant {
   id: string;
@@ -9,6 +10,7 @@ export interface Variant {
 export interface TextSegment {
   type: 'text';
   text: string;
+  marks?: InlineMark[];
 }
 
 export interface AlternativeSpanSegment {
@@ -18,6 +20,7 @@ export interface AlternativeSpanSegment {
   articleLock: boolean;
   activeVariantIndex: number;
   variants: Variant[];
+  marks?: InlineMark[];
 }
 
 export interface GhostedSpanSegment {
@@ -36,6 +39,7 @@ export type Segment = TextSegment | AlternativeSpanSegment | GhostedSpanSegment;
 export interface HeadingBlock {
   id: string;
   type: 'heading';
+  level?: 1 | 2 | 3;
   activeVariantIndex: number;
   variants: Variant[];
 }
@@ -43,6 +47,7 @@ export interface HeadingBlock {
 export interface ParagraphBlock {
   id: string;
   type: 'paragraph';
+  blockStyle?: 'paragraph' | 'bullet' | 'quote';
   segments: Segment[];
   /**
    * Optional paragraph-level variations. When variants.length > 1,

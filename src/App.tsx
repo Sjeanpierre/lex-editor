@@ -29,6 +29,7 @@ import { generateAiAlternatives } from './utils/aiAlternatives';
 import {
   addVariantToTarget,
   appendAiBatchToSpan,
+  applyInlineMarkdownSyntax,
   applyUndoEntry,
   clearTargetAlternatives,
   cloneDocument,
@@ -47,6 +48,7 @@ import {
   reviveGhostedSpan,
   selectVariantIndex,
   stashRangeToOverflow,
+  toggleMarkOnRange,
   wrapRangeAsAlternativeSpan,
 } from './utils/documentAst';
 import {
@@ -245,6 +247,68 @@ export const App: React.FC = () => {
       }
       lastTypingUndoTimeRef.current = now;
 
+      // Block-level Markdown prefix auto-convert (#, ##, ###, -, *, >)
+      const firstSeg = nextSegments[0];
+      if (firstSeg && firstSeg.type === 'text' && (!firstSeg.marks || firstSeg.marks.length === 0)) {
+        const headingMatch = firstSeg.text.match(/^(#{1,3})\s(.*)$/);
+        if (headingMatch && nextSegments.length === 1) {
+          const level = headingMatch[1].length as 1 | 2 | 3;
+          const rest = headingMatch[2];
+          pushSnapshot('Convert to heading', doc);
+          setDoc((prev) => ({
+            ...prev,
+            updatedAt: new Date().toISOString(),
+            blocks: prev.blocks.map((b) =>
+              b.id === blockId
+                ? {
+                    id: b.id,
+                    type: 'heading' as const,
+                    level,
+                    activeVariantIndex: 0,
+                    variants: [{ id: createId('v'), text: rest, source: 'human' as const }],
+                  }
+                : b
+            ),
+          }));
+          if (pendingCaretRef.current?.blockId === blockId) {
+            pendingCaretRef.current.offset = Math.max(0, pendingCaretRef.current.offset - (level + 1));
+          }
+          return;
+        }
+
+        const styleMatch = firstSeg.text.match(/^([-*>])\s(.*)$/);
+        if (styleMatch) {
+          const marker = styleMatch[1];
+          const rest = styleMatch[2];
+          const nextStyle: 'bullet' | 'quote' = marker === '>' ? 'quote' : 'bullet';
+          const trimmedSegs = normalizeSegments([
+            ...(rest ? [{ type: 'text' as const, text: rest }] : []),
+            ...nextSegments.slice(1),
+          ]);
+          pushSnapshot(`Convert to ${nextStyle}`, doc);
+          setDoc((prev) => ({
+            ...prev,
+            updatedAt: new Date().toISOString(),
+            blocks: prev.blocks.map((b) =>
+              b.id === blockId && b.type === 'paragraph'
+                ? { ...b, blockStyle: nextStyle, segments: trimmedSegs }
+                : b
+            ),
+          }));
+          if (pendingCaretRef.current?.blockId === blockId) {
+            pendingCaretRef.current.offset = Math.max(0, pendingCaretRef.current.offset - 2);
+          }
+          return;
+        }
+      }
+
+      // Inline Markdown auto-convert (**bold**, *italic*, `code`)
+      const inlineMd = applyInlineMarkdownSyntax(nextSegments);
+      const effectiveSegments = inlineMd.segments;
+      if (inlineMd.converted && pendingCaretRef.current?.blockId === blockId) {
+        pendingCaretRef.current.offset = Math.max(0, pendingCaretRef.current.offset + inlineMd.caretDelta);
+      }
+
       // Check Rule 04: if user manually edited a/an immediately before an auto-swapped span, lock it
       let lockSpanId: string | null = null;
       if (lastAutoSwapRef.current && lastAutoSwapRef.current.blockId === blockId) {
@@ -254,12 +318,12 @@ export const App: React.FC = () => {
           const prevIdx = prevBlk.segments.findIndex(
             (s) => s.type === 'alternative_span' && s.id === targetSpanId
           );
-          const nextIdx = nextSegments.findIndex(
+          const nextIdx = effectiveSegments.findIndex(
             (s) => s.type === 'alternative_span' && s.id === targetSpanId
           );
           if (prevIdx > 0 && nextIdx > 0) {
             const prevBefore = prevBlk.segments[prevIdx - 1];
-            const nextBefore = nextSegments[nextIdx - 1];
+            const nextBefore = effectiveSegments[nextIdx - 1];
             if (
               prevBefore?.type === 'text' &&
               nextBefore?.type === 'text' &&
@@ -279,7 +343,7 @@ export const App: React.FC = () => {
           updatedAt: new Date().toISOString(),
           blocks: prev.blocks.map((b) => {
             if (b.id !== blockId || b.type !== 'paragraph') return b;
-            const norm = normalizeSegments(nextSegments);
+            const norm = normalizeSegments(effectiveSegments);
             if (!b.variants || b.variants.length === 0) {
               return { ...b, segments: norm };
             }
@@ -360,14 +424,27 @@ export const App: React.FC = () => {
           }
         }
 
+        // Pressing Enter on an empty bullet/quote exits list/quote mode
+        if (
+          (block.blockStyle === 'bullet' || block.blockStyle === 'quote') &&
+          getBlockActiveText(block, { includeGhosted: true }).trim() === ''
+        ) {
+          const blocks = prev.blocks.map((b) =>
+            b.id === block.id && b.type === 'paragraph'
+              ? { ...b, blockStyle: 'paragraph' as const }
+              : b
+          );
+          return { ...prev, updatedAt: new Date().toISOString(), blocks };
+        }
+
         const updatedCurr: ParagraphBlock = {
-          id: block.id,
-          type: 'paragraph',
+          ...block,
           segments: normalizeSegments(beforeSegs),
         };
         const newPara: ParagraphBlock = {
           id: newBlockId,
           type: 'paragraph',
+          blockStyle: block.blockStyle === 'bullet' ? 'bullet' : undefined,
           segments: normalizeSegments(afterSegs),
         };
         const blocks = prev.blocks.slice();
@@ -375,8 +452,17 @@ export const App: React.FC = () => {
         return { ...prev, updatedAt: new Date().toISOString(), blocks };
       });
 
-      setFocusedBlockId(newBlockId);
-      pendingCaretRef.current = { blockId: newBlockId, offset: 0 };
+      const currBlock = doc.blocks.find((b) => b.id === blockId);
+      const exitedStyle =
+        currBlock?.type === 'paragraph' &&
+        (currBlock.blockStyle === 'bullet' || currBlock.blockStyle === 'quote') &&
+        getBlockActiveText(currBlock, { includeGhosted: true }).trim() === '';
+      if (!exitedStyle) {
+        setFocusedBlockId(newBlockId);
+        pendingCaretRef.current = { blockId: newBlockId, offset: 0 };
+      } else {
+        pendingCaretRef.current = { blockId, offset: 0 };
+      }
     },
     [doc, pushSnapshot]
   );
@@ -384,10 +470,42 @@ export const App: React.FC = () => {
   const handleMergeWithPrevious = useCallback(
     (blockId: string) => {
       const idx = doc.blocks.findIndex((b) => b.id === blockId);
+      if (idx === -1) return;
+      const currBlock = doc.blocks[idx];
+
+      // Backspace at offset 0 on a bullet/quote/H2/H3 converts it back to a plain paragraph first
+      if (currBlock.type === 'paragraph' && (currBlock.blockStyle === 'bullet' || currBlock.blockStyle === 'quote')) {
+        pushSnapshot('Clear block style', doc);
+        setDoc((prev) => ({
+          ...prev,
+          updatedAt: new Date().toISOString(),
+          blocks: prev.blocks.map((b) =>
+            b.id === blockId && b.type === 'paragraph' ? { ...b, blockStyle: 'paragraph' } : b
+          ),
+        }));
+        pendingCaretRef.current = { blockId, offset: 0 };
+        return;
+      }
+
+      if (currBlock.type === 'heading' && (currBlock.level === 2 || currBlock.level === 3)) {
+        pushSnapshot('Convert heading to paragraph', doc);
+        const text = currBlock.variants[currBlock.activeVariantIndex]?.text ?? '';
+        setDoc((prev) => ({
+          ...prev,
+          updatedAt: new Date().toISOString(),
+          blocks: prev.blocks.map((b) =>
+            b.id === blockId
+              ? { id: b.id, type: 'paragraph' as const, segments: [{ type: 'text' as const, text }] }
+              : b
+          ),
+        }));
+        pendingCaretRef.current = { blockId, offset: 0 };
+        return;
+      }
+
       if (idx <= 0) return;
 
       const prevBlock = doc.blocks[idx - 1];
-      const currBlock = doc.blocks[idx];
       const joinOffset = getBlockActiveText(prevBlock, { includeGhosted: true }).length;
 
       pushSnapshot('Merge block', doc);
@@ -723,6 +841,22 @@ export const App: React.FC = () => {
           e.preventDefault();
           handleUndo();
           return;
+        }
+      }
+
+      // Inline Markdown Formatting Shortcuts: Cmd/Ctrl + B (bold), I (italic), E or ` (code)
+      if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !isFormInput && viewMode === 'editor') {
+        const lower = e.key.toLowerCase();
+        const mark =
+          lower === 'b' ? 'bold' : lower === 'i' ? 'italic' : lower === 'e' || e.key === '`' ? 'code' : null;
+        if (mark) {
+          const sel = getSelectionInfoInEditor(canvasRef.current);
+          if (sel && sel.endOffset > sel.startOffset) {
+            e.preventDefault();
+            pushSnapshot(`Toggle ${mark}`, doc);
+            setDoc((prev) => toggleMarkOnRange(prev, sel.blockId, sel.startOffset, sel.endOffset, mark));
+            return;
+          }
         }
       }
 

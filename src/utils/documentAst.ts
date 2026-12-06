@@ -3,6 +3,7 @@ import type {
   Block,
   GhostedSpanSegment,
   HeadingBlock,
+  InlineMark,
   LexDocument,
   ParagraphBlock,
   Segment,
@@ -35,34 +36,42 @@ export function formatIsoLocalTimestamp(date = new Date()): string {
   return `${year}-${month}-${day}T${hours}:${minutes}`;
 }
 
+function sameMarks(a?: InlineMark[], b?: InlineMark[]): boolean {
+  const ma = a ?? [];
+  const mb = b ?? [];
+  if (ma.length !== mb.length) return false;
+  return ma.every((m) => mb.includes(m));
+}
+
 /**
  * Normalizes a paragraph's segment list:
  * - Rule 02 (Auto-Unwrap Singletons): any alternative_span with <= 1 variant unwraps to plain text.
- * - Merges adjacent plain text segments.
+ * - Merges adjacent plain text segments with matching marks.
  * - Ensures at least one text segment exists in an empty paragraph.
  */
 export function normalizeSegments(segments: Segment[]): Segment[] {
   const out: Segment[] = [];
 
-  const pushText = (text: string) => {
+  const pushText = (text: string, marks?: InlineMark[]) => {
     if (!text) return;
+    const cleanMarks = marks && marks.length > 0 ? Array.from(new Set(marks)).sort() : undefined;
     const prev = out[out.length - 1];
-    if (prev && prev.type === 'text') {
+    if (prev && prev.type === 'text' && sameMarks(prev.marks, cleanMarks)) {
       prev.text += text;
     } else {
-      out.push({ type: 'text', text });
+      out.push(cleanMarks ? { type: 'text', text, marks: cleanMarks } : { type: 'text', text });
     }
   };
 
   for (const seg of segments) {
     if (seg.type === 'text') {
-      pushText(seg.text);
+      pushText(seg.text, seg.marks);
     } else if (seg.type === 'alternative_span') {
       if (seg.variants.length === 0) {
         continue;
       }
       if (seg.variants.length === 1) {
-        pushText(seg.variants[0].text);
+        pushText(seg.variants[0].text, seg.marks);
       } else {
         const idx = Math.max(0, Math.min(seg.activeVariantIndex, seg.variants.length - 1));
         out.push({
@@ -161,14 +170,37 @@ export function exportCleanPlainText(doc: LexDocument): string {
     .join('\n\n');
 }
 
+function wrapMarkdownMarks(text: string, marks?: InlineMark[]): string {
+  if (!marks || marks.length === 0 || !text) return text;
+  let out = text;
+  if (marks.includes('code')) out = `\`${out}\``;
+  if (marks.includes('bold')) out = `**${out}**`;
+  if (marks.includes('italic')) out = `*${out}*`;
+  return out;
+}
+
 export function exportCleanMarkdown(doc: LexDocument): string {
   return doc.blocks
     .map((block) => {
-      const text = getBlockActiveText(block, { includeGhosted: false }).replace(/ {2,}/g, ' ').trimEnd();
       if (block.type === 'heading') {
-        return `# ${text}`;
+        const text = getBlockActiveText(block, { includeGhosted: false }).replace(/ {2,}/g, ' ').trimEnd();
+        const hashes = '#'.repeat(block.level ?? 1);
+        return text ? `${hashes} ${text}` : '';
       }
-      return text;
+      const line = block.segments
+        .map((seg) => {
+          if (seg.type === 'ghosted_span') return '';
+          if (seg.type === 'text') return wrapMarkdownMarks(seg.text, seg.marks);
+          const active = seg.variants[seg.activeVariantIndex]?.text ?? seg.variants[0]?.text ?? '';
+          return wrapMarkdownMarks(active, seg.marks);
+        })
+        .join('')
+        .replace(/ {2,}/g, ' ')
+        .trimEnd();
+      if (!line) return '';
+      if (block.blockStyle === 'bullet') return `- ${line}`;
+      if (block.blockStyle === 'quote') return `> ${line}`;
+      return line;
     })
     .filter((line) => line.length > 0)
     .join('\n\n');
@@ -1235,4 +1267,138 @@ export function findSegmentAtOffset(
     }
   }
   return null;
+}
+
+/**
+ * Toggles an inline Markdown mark ('bold' | 'italic' | 'code') over [startOffset, endOffset]
+ * in a paragraph block, preserving any alternative_span variations.
+ */
+export function toggleMarkOnRange(
+  doc: LexDocument,
+  blockId: string,
+  startOffset: number,
+  endOffset: number,
+  mark: InlineMark
+): LexDocument {
+  if (endOffset <= startOffset) return doc;
+
+  const blocks = doc.blocks.map((block) => {
+    if (block.id !== blockId || block.type !== 'paragraph') return block;
+
+    // First pass: check if every character in the range already has `mark`
+    let allHaveMark = true;
+    let pos = 0;
+    for (const seg of block.segments) {
+      const len = getSegmentActiveText(seg, { includeGhosted: true }).length;
+      const segStart = pos;
+      const segEnd = pos + len;
+      pos = segEnd;
+      if (segEnd <= startOffset || segStart >= endOffset) continue;
+      if (seg.type === 'ghosted_span') continue;
+      if (!seg.marks?.includes(mark)) {
+        allHaveMark = false;
+        break;
+      }
+    }
+
+    const applyMark = (marks?: InlineMark[]): InlineMark[] | undefined => {
+      const base = marks ? [...marks] : [];
+      if (allHaveMark) {
+        const filtered = base.filter((m) => m !== mark);
+        return filtered.length > 0 ? filtered : undefined;
+      }
+      if (!base.includes(mark)) base.push(mark);
+      return base;
+    };
+
+    const nextSegments: Segment[] = [];
+    pos = 0;
+
+    for (const seg of block.segments) {
+      const segText = getSegmentActiveText(seg, { includeGhosted: true });
+      const segStart = pos;
+      const segEnd = pos + segText.length;
+      pos = segEnd;
+
+      if (segEnd <= startOffset || segStart >= endOffset || seg.type === 'ghosted_span') {
+        nextSegments.push(seg);
+        continue;
+      }
+
+      if (seg.type === 'text') {
+        const localStart = Math.max(0, startOffset - segStart);
+        const localEnd = Math.min(segText.length, endOffset - segStart);
+        const before = segText.slice(0, localStart);
+        const middle = segText.slice(localStart, localEnd);
+        const after = segText.slice(localEnd);
+
+        if (before) nextSegments.push({ type: 'text', text: before, marks: seg.marks });
+        if (middle) nextSegments.push({ type: 'text', text: middle, marks: applyMark(seg.marks) });
+        if (after) nextSegments.push({ type: 'text', text: after, marks: seg.marks });
+      } else if (seg.type === 'alternative_span') {
+        nextSegments.push({
+          ...seg,
+          marks: applyMark(seg.marks),
+        });
+      }
+    }
+
+    return syncParagraphVariantFromSegments({
+      ...block,
+      segments: normalizeSegments(nextSegments),
+    });
+  });
+
+  return {
+    ...doc,
+    updatedAt: new Date().toISOString(),
+    blocks,
+  };
+}
+
+/**
+ * Detects inline Markdown delimiters (**bold**, *italic*, `code`) in plain text segments
+ * and converts them into marked TextSegments, returning the character delta for caret adjustment.
+ */
+export function applyInlineMarkdownSyntax(segments: Segment[]): {
+  segments: Segment[];
+  converted: boolean;
+  caretDelta: number;
+} {
+  let converted = false;
+  let caretDelta = 0;
+  const out: Segment[] = [];
+
+  for (const seg of segments) {
+    if (seg.type !== 'text' || seg.marks?.includes('code')) {
+      out.push(seg);
+      continue;
+    }
+
+    // Match **bold**, *italic*, or `code`
+    const match = seg.text.match(/^(.*?)(\*\*([^*\n]+)\*\*|`([^`\n]+)`|\*([^*\n]+)\*)(.*)$/);
+    if (!match) {
+      out.push(seg);
+      continue;
+    }
+
+    const [, prefix, fullToken, boldText, codeText, italicText, suffix] = match;
+    const inner = boldText ?? codeText ?? italicText ?? '';
+    const mark: InlineMark = boldText ? 'bold' : codeText ? 'code' : 'italic';
+    const baseMarks = seg.marks ?? [];
+    const nextMarks = baseMarks.includes(mark) ? baseMarks : [...baseMarks, mark];
+
+    if (prefix) out.push({ type: 'text', text: prefix, marks: seg.marks });
+    out.push({ type: 'text', text: inner, marks: nextMarks });
+    if (suffix) out.push({ type: 'text', text: suffix, marks: seg.marks });
+
+    converted = true;
+    caretDelta -= fullToken.length - inner.length;
+  }
+
+  return {
+    segments: converted ? normalizeSegments(out) : segments,
+    converted,
+    caretDelta,
+  };
 }

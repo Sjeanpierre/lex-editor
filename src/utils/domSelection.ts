@@ -1,6 +1,7 @@
 import type {
   AlternativeSpanSegment,
   GhostedSpanSegment,
+  InlineMark,
   ParagraphBlock,
   Segment,
 } from '../types/document';
@@ -239,6 +240,15 @@ function readElementNonDecorativeText(el: Node): string {
   return text;
 }
 
+function parseMarksAttr(raw?: string): InlineMark[] | undefined {
+  if (!raw) return undefined;
+  const list = raw
+    .split(',')
+    .map((m) => m.trim())
+    .filter((m): m is InlineMark => m === 'bold' || m === 'italic' || m === 'code');
+  return list.length > 0 ? list : undefined;
+}
+
 /**
  * Reconstructs ParagraphBlock segments from its DOM after an `input` event,
  * enforcing Rule 01 (in-place mutation of active variant text).
@@ -333,7 +343,8 @@ export function parseParagraphDomToSegments(
       }
     } else {
       const txt = readElementNonDecorativeText(child);
-      if (txt) nextSegments.push({ type: 'text', text: txt });
+      const marks = parseMarksAttr(child.dataset.marks);
+      if (txt) nextSegments.push(marks ? { type: 'text', text: txt, marks } : { type: 'text', text: txt });
     }
   }
 
