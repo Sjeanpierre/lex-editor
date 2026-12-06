@@ -1,0 +1,75 @@
+:root {
+  --bg-canvas: #0D111A;
+  --bg-sidebar: #0B0F17;
+  --bg-elevated: #151B28;
+  --border-subtle: #1E2533;
+  --border-menu: #262F40;
+  --hover-surface: #1E2638;
+  --active-pill-btn: #232B3E;
+  --text-primary: #E2E8F0;
+  --text-tab-active: #F8FAFC;
+  --text-secondary: #8B95A5;
+  --text-muted: #4B5568;
+  --text-ghosted: rgba(226, 232, 240, 0.11);
+  --accent-amber: #EAB308;
+  --accent-amber-underline: #CA8A04;
+  --selection-bg: rgba(59, 130, 246, 0.28);
+
+  --font-mono: 'JetBrains Mono', 'IBM Plex Mono', 'SF Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  --pane-ease: 180ms cubic-bezier(0.16, 1, 0.3, 1);
+  --chrome-ease: 150ms ease;
+
+  --editor-font-size: 15px;
+  --editor-measure: 660px;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  margin: 0;
+  padding: 0;
+  width: 100%;
+  height: 100%;
+  background-color: var(--bg-canvas);
+  color: var(--text-primary);
+  font-family: var(--font-mono);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  overflow: hidden;
+}
+
+::selection {
+  background: var(--selection-bg);
+  color: var(--text-primary);
+}
+
+button,
+input,
+textarea {
+  font-family: var(--font-mono);
+}
+
+/* Custom slim midnight scrollbars */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: rgba(75, 85, 104, 0.35);
+  border-radius: 3px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(139, 149, 165, 0.5);
+}
